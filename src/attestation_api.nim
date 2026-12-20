@@ -218,12 +218,20 @@ proc verifyBySigStore(chalk:        ChalkObj,
     let
       payload    = base64.safeDecode(dsse{"payload"}.getStr())
       signatures = dsse{"signatures"}.assertIs(JArray, "bad dsse envelope signatures type")
+    var verified = false
     for i in signatures.items():
       i.assertIs(JObject, "bad dsse signature type")
       if key.verify(payload.dsse(dsse{"payloadType"}.getStr()), i{"sig"}.getStr()):
         info($image & ": Successfully validated signature.")
         dict.setIfNotEmpty("_SIGNATURES", %(@[dsse]))
+        verified = true
         break
+    # anyone who can push to the repository can add an attestation, so one
+    # whose signature does not verify with this key counts for nothing, even
+    # if it carries this very chalk mark
+    if not verified:
+      trace("attestation: ignoring attestation whose signature does not verify")
+      continue
     let extract = extractOneChalkJson(mark, $image)
     # the same key can be used for other chalkmarks
     # so make sure we are validating signature for the same chalk

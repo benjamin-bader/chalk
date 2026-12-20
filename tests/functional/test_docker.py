@@ -375,6 +375,42 @@ def test_multiple_tags(
 
 
 @pytest.mark.parametrize("dockerfile", [DOCKERFILES / "valid" / "sample_1"])
+def test_attestation_signed_by_other_key_does_not_validate(
+    chalk: Chalk,
+    chalk_copy: Chalk,
+    dockerfile: Path,
+    random_hex: str,
+    cosign: Cosign,
+    tmp_data_dir: Path,
+):
+    """
+    An attestation counts only if its signature verifies with the mark's key
+    (INJECTOR_PUBLIC_KEY). One signed with another key must not validate,
+    even though it carries this very chalk mark.
+    """
+    chalk_copy.setup(cosign=cosign)
+    tag = f"{REGISTRY}/{random_hex}"
+    # chalked with the cosign key, pushed by plain docker so not attested
+    _, build = chalk_copy.docker_build(dockerfile=dockerfile / "Dockerfile", tag=tag)
+    assert build.mark.lifted.has(INJECTOR_PUBLIC_KEY=cosign.public)
+    assert Docker.push(tag)
+
+    # attested by a chalk with a different key
+    shutil.copy(chalk.binary, tmp_data_dir / "chalk-other")
+    other = Chalk(binary=tmp_data_dir / "chalk-other")
+    other.setup(cosign=Cosign())
+    _, push = other.docker_push(tag)
+    assert push.mark.has(_SIGNATURES=Length(1))
+
+    extract = chalk.extract(tag, ignore_errors=True)
+    assert extract.mark.lifted.has(
+        INJECTOR_PUBLIC_KEY=cosign.public,
+        _VALIDATED_SIGNATURE=MISSING,
+        _INVALID_SIGNATURE=True,
+    )
+
+
+@pytest.mark.parametrize("dockerfile", [DOCKERFILES / "valid" / "sample_1"])
 def test_push_by_digest_metadata_file(
     chalk: Chalk,
     dockerfile: Path,

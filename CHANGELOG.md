@@ -107,6 +107,12 @@
 
 ### Bug Fixes
 
+- An in-toto attestation now counts as signed only if its signature verifies
+  with the chalk mark's key. Previously any attestation carrying the same
+  `METADATA_ID` was accepted: `chalk extract` reported
+  `_VALIDATED_SIGNATURE` for attestations signed with another key or not
+  signed at all, and `chalk docker push` skipped signing an image that had
+  such an attestation.
 - Restore the established Docker build fallback. A failed rewritten build or
   non-policy wrapping exception runs the original Docker command and returns
   its result. Policy refusals remain terminal.
