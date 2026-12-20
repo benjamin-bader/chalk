@@ -21,6 +21,7 @@
 ## under, which is `chalk oci attest`'s job.
 
 import std/[
+  options,
   os,
 ]
 import ".."/[
@@ -111,15 +112,15 @@ proc collectEnvVars(chalk: ChalkObj): seq[(string, string)] =
 
 proc ociInsert*(): int =
   let
-    layoutPath  = attrGet[string]("oci.layout")
-    outputPath  = attrGet[string]("oci.output")
-    platformArg = attrGet[string]("oci.platform")
-    markOutput  = attrGet[string]("oci.mark_output")
-    digestOut   = attrGet[string]("oci.digest_output")
-    tags        = attrGet[seq[string]]("oci.tags")
-    contexts    = attrGet[seq[string]]("oci.context")
-    wrap        = attrGet[bool]("oci.wrap_entrypoint")
-    chalkBinary = attrGet[string]("oci.chalk_binary")
+    layoutPath  = attrGetOpt[string]("oci.layout").get("")
+    outputPath  = attrGetOpt[string]("oci.output").get("")
+    platformArg = attrGetOpt[string]("oci.platform").get("")
+    markOutput  = attrGetOpt[string]("oci.mark_output").get("")
+    digestOut   = attrGetOpt[string]("oci.digest_output").get("")
+    tags        = attrGetOpt[seq[string]]("oci.tags").get(@[])
+    contexts    = attrGetOpt[seq[string]]("oci.context").get(@[])
+    wrap        = attrGetOpt[bool]("oci.wrap_entrypoint").get(false)
+    chalkBinary = attrGetOpt[string]("oci.chalk_binary").get("")
 
   if layoutPath == "":
     raise newException(ValueError, "--layout is required")

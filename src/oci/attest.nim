@@ -18,6 +18,7 @@
 ## never shells out to docker.
 
 import std/[
+  options,
   os,
 ]
 import ".."/[
@@ -100,9 +101,9 @@ proc attestPlatform(reference: DockerImage, platform: DockerPlatform): bool =
 
 proc ociAttest*(): int =
   let
-    imageArg    = attrGet[string]("oci.image")
-    authfile    = attrGet[string]("oci.authfile")
-    platformArg = attrGet[string]("oci.platform")
+    imageArg    = attrGetOpt[string]("oci.image").get("")
+    authfile    = attrGetOpt[string]("oci.authfile").get("")
+    platformArg = attrGetOpt[string]("oci.platform").get("")
   if imageArg == "":
     raise newException(ValueError, "--image is required")
 
