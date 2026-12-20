@@ -146,6 +146,14 @@ proc platformOfConfig(config: JsonNode): DockerPlatform =
     variant:      config{"variant"}.getStr(),
   )
 
+proc declaredPlatform(descriptor: JsonNode): DockerPlatform =
+  ## The platform an index descriptor claims, if any. Same field names as a
+  ## config; unknown when absent.
+  let platform = descriptor{"platform"}
+  if platform == nil or platform.kind != JObject:
+    return DockerPlatform(nil)
+  return platform.platformOfConfig()
+
 proc collectManifestDescriptors(layout: string,
                                 descriptors: JsonNode,
                                 depth: int,
@@ -186,8 +194,7 @@ proc loadOciImage*(layout: string, platform: DockerPlatform = nil): OciImage =
   if len(descriptors) == 0:
     layoutError("no image manifest found in " & layout)
 
-  var candidates: seq[OciImage]
-  for descriptor in descriptors:
+  proc load(descriptor: JsonNode): OciImage =
     let
       digest   = validateDigest(descriptor{"digest"}.getStr())
       manifest = layout.readJsonBlob(digest)
@@ -197,18 +204,40 @@ proc loadOciImage*(layout: string, platform: DockerPlatform = nil): OciImage =
     let
       configDigest = validateDigest(cfgDesc{"digest"}.getStr())
       config       = layout.readJsonBlob(configDigest)
-      image        = OciImage(
-        layoutPath:        layout,
-        descriptor:        descriptor.copy(),
-        manifest:          manifest,
-        config:            config,
-        inputDigest:       digest,
-        inputConfigDigest: configDigest,
-        platform:          config.platformOfConfig(),
-      )
-    if platform.isKnown() and image.platform != platform:
-      continue
-    candidates.add(image)
+    return OciImage(
+      layoutPath:        layout,
+      descriptor:        descriptor.copy(),
+      manifest:          manifest,
+      config:            config,
+      inputDigest:       digest,
+      inputConfigDigest: configDigest,
+      platform:          config.platformOfConfig(),
+    )
+
+  proc select(descriptors: seq[JsonNode]): seq[OciImage] =
+    for descriptor in descriptors:
+      let image = load(descriptor)
+      if platform.isKnown() and image.platform != platform:
+        continue
+      result.add(image)
+
+  var candidates: seq[OciImage]
+  if platform.isKnown():
+    # Only read the blobs of images that claim the requested platform, so a
+    # broken image for another platform does not get in the way. Descriptors
+    # without a platform are always read. If nothing matches, fall back to
+    # reading every config, as the descriptor platform can be wrong
+    # (https://github.com/moby/buildkit/issues/6518).
+    var likely: seq[JsonNode]
+    for descriptor in descriptors:
+      let declared = descriptor.declaredPlatform()
+      if not declared.isKnown() or declared == platform:
+        likely.add(descriptor)
+    candidates = select(likely)
+    if len(candidates) == 0 and len(likely) < len(descriptors):
+      candidates = select(descriptors)
+  else:
+    candidates = select(descriptors)
 
   if len(candidates) == 0:
     layoutError("no image manifest for platform " & $platform & " in " & layout)
@@ -441,8 +470,18 @@ proc writeLayout*(self: OciImage, output: string): OciWritten =
   descriptor["mediaType"] = %self.descriptor.mediaTypeOf(self.manifest)
   descriptor["digest"]    = %manifestDigest
   descriptor["size"]      = %len(manifestData)
+  # keep everything the input descriptor says about the platform (os.version,
+  # os.features, features, ...) and only take os/architecture/variant from
+  # the config, which is what selected the image
+  var platformJson = self.descriptor{"platform"}
+  platformJson =
+    if platformJson != nil and platformJson.kind == JObject: platformJson.copy()
+    else:                                                     newJObject()
   if self.platform.isKnown():
-    descriptor["platform"] = self.platform.asJson()
+    for k, v in self.platform.asJson():
+      platformJson[k] = v
+  if len(platformJson) > 0:
+    descriptor["platform"] = platformJson
   let annotations = self.descriptor{"annotations"}
   if annotations != nil and annotations.kind == JObject and len(annotations) > 0:
     descriptor["annotations"] = annotations.copy()

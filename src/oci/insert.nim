@@ -23,6 +23,7 @@
 import std/[
   options,
   os,
+  unicode,
 ]
 import ".."/[
   chalkjson,
@@ -94,6 +95,26 @@ proc ociWrapEntrypoint(image: OciImage, chalkBinary: string): seq[string] =
   info("oci: wrapped ENTRYPOINT with " & chalkBinary)
   return @["COPY chalk /chalk", "ENTRYPOINT " & $wrapped]
 
+proc builtValue(v: string): Option[string] =
+  ## The value a docker build ends up storing for a LABEL or ENV value that
+  ## chalk writes into a Dockerfile (formatLabelValue in src/docker/util.nim):
+  ## none for a blank value, which docker builds skip, and an explicitly
+  ## double-quoted value without its quotes. Image configs are written
+  ## directly here, so the Dockerfile parser's part is done by hand.
+  if unicode.strip(v).len() == 0:
+    return none(string)
+  if v.startsWith('"') and v[^1] == '"':
+    if len(v) < 2:
+      return none(string)
+    try:
+      let parsed = parseJson(v)
+      if parsed.kind == JString:
+        return some(parsed.getStr())
+    except:
+      discard
+    return some(v[1 ..^ 2])
+  return some(v)
+
 proc collectEnvVars(chalk: ChalkObj): seq[(string, string)] =
   ## Same rules as `docker build` (addEnvVars in src/docker/build.nim).
   for k, v in attrGet[TableRef[string, string]]("docker.additional_env_vars"):
@@ -108,7 +129,11 @@ proc collectEnvVars(chalk: ChalkObj): seq[(string, string)] =
       except:
         warn("oci: ENV VAR " & k & " NOT added due to: " & getCurrentExceptionMsg())
         continue
-    result.add((k.toUpperAscii(), value))
+    let built = builtValue(value)
+    if built.isNone():
+      trace("oci: ENV " & k & " skipped: empty value")
+      continue
+    result.add((k.toUpperAscii(), built.get()))
 
 proc ociInsert*(): int =
   let
@@ -165,7 +190,11 @@ proc ociInsert*(): int =
   let labelInfo = collectLabelInstructions(chalk)
   var labels: seq[(string, string)]
   for k, v in labelInfo.addedLabels:
-    labels.add((formatLabelKey(k), v))
+    # same value rules as docker LABEL lines: blank values are skipped and
+    # explicitly quoted values lose their quotes
+    let built = builtValue(v)
+    if built.isSome():
+      labels.add((formatLabelKey(k), built.get()))
   let env = chalk.collectEnvVars()
 
   # Serializing caches the mark; keys added to collectedData after this line
@@ -208,5 +237,6 @@ proc ociInsert*(): int =
   chalk.addToAllChalks()
   dict["_OP_ARTIFACT_CONTEXT"] = pack("build")
   chalk.collectRunTimeArtifactInfo()
-  collectRunTimeHostInfo()
+  # run-time host info (including _OP_EXIT_CODE) is collected by doReporting
+  # once the exit code is final
   return 0

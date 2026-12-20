@@ -123,6 +123,59 @@ proc testSelection(tmp: string) =
   assertRaises:
     discard loadOciImage(layout)
 
+proc configDigestOf(layout: string, desc: JsonNode): string =
+  parseJson(readFile(layout.blobPath(desc{"digest"}.getStr())))["config"]["digest"].getStr()
+
+proc testSelectionReadsOnlyRequestedPlatform(tmp: string) =
+  ## a broken image for another platform must not block selecting this one
+  let layout = tmp / "broken-other"
+  createDir(layout)
+  let
+    arm = layout.makeImage("arm64")
+    amd = layout.makeImage("amd64")
+  layout.writeIndex(@[arm, amd])
+  removeFile(layout.blobPath(layout.configDigestOf(amd)))
+  let picked = loadOciImage(layout, parseDockerPlatform("linux/arm64"))
+  assertEq(picked.inputDigest, arm{"digest"}.getStr())
+  # without --platform every image is read, so the broken one is reported
+  assertRaises:
+    discard loadOciImage(layout)
+  assertRaises:
+    discard loadOciImage(layout, parseDockerPlatform("linux/amd64"))
+
+proc testSelectionWrongDescriptorPlatform(tmp: string) =
+  ## the config decides when the descriptor platform is wrong
+  let layout = tmp / "wrong-descriptor"
+  createDir(layout)
+  var arm = layout.makeImage("arm64")
+  arm["platform"] = %*{"os": "linux", "architecture": "amd64"}
+  layout.writeIndex(@[arm])
+  let picked = loadOciImage(layout, parseDockerPlatform("linux/arm64"))
+  assertEq($picked.platform, "linux/arm64")
+
+proc testPlatformPreserved(tmp: string) =
+  let
+    input  = tmp / "platform-in"
+    output = tmp / "platform-out"
+  createDir(input)
+  var amd = input.makeImage("amd64")
+  amd["platform"] = %*{
+    "os": "linux", "architecture": "amd64",
+    "os.version": "10.0.17763.1234",
+    "os.features": ["win32k"],
+    "features": ["sse4"],
+  }
+  input.writeIndex(@[amd])
+  let
+    written  = loadOciImage(input).writeLayout(output)
+    platform = written.descriptor["platform"]
+  assertEq(platform{"os"}.getStr(), "linux")
+  assertEq(platform{"architecture"}.getStr(), "amd64")
+  assertEq(platform{"os.version"}.getStr(), "10.0.17763.1234")
+  assertEq(platform{"os.features"}, %*["win32k"])
+  assertEq(platform{"features"}, %*["sse4"])
+  assertEq(parseJson(readFile(output / ociIndexFile))["manifests"][0]["platform"], platform)
+
 proc chalkIt(input, output: string): OciWritten =
   let image = loadOciImage(input)
   doAssert not image.hasChalkMarkLayer()
@@ -201,6 +254,9 @@ proc main() =
     testTar(tmp)
     testDigests()
     testSelection(tmp)
+    testSelectionReadsOnlyRequestedPlatform(tmp)
+    testSelectionWrongDescriptorPlatform(tmp)
+    testPlatformPreserved(tmp)
     testMutateAndWrite(tmp)
     testSymlinkedBlobs(tmp)
     testHistoryPadding(tmp)

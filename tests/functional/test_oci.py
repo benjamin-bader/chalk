@@ -6,6 +6,7 @@ without network access or a container engine. Attest tests use the
 plain-HTTP test registry through a loopback address (see `loopback_registry`).
 """
 
+import base64
 import json
 import platform
 import shutil
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 import pytest
+import requests
 
 from .chalk.runner import Chalk, ChalkProgram
 from .conf import REGISTRY
@@ -190,8 +192,10 @@ def test_insert_labels_and_env(chalk: Chalk, tmp_data_dir: Path):
     )
     config = tmp_data_dir / "labels.c4m"
     config.write_text(
-        'docker.custom_labels: {"hello-world": "hi"}\n'
-        'docker.additional_env_vars: {"FOO": "new", "BAR": "baz"}\n'
+        'docker.custom_labels: {"hello-world": "hi", "blank": " ", '
+        '"quoted": "\\"q\\""}\n'
+        'docker.additional_env_vars: {"FOO": "new", "BAR": "baz", '
+        '"QUOTED": "\\"bar\\"", "BLANK": ""}\n'
     )
     result = insert(chalk, layout.path, tmp_data_dir / "out", config=config)
     image_config = Layout(tmp_data_dir / "out").config()["config"]
@@ -202,6 +206,13 @@ def test_insert_labels_and_env(chalk: Chalk, tmp_data_dir: Path):
     assert "PATH=/bin" in env
     assert "FOO=new" in env and "FOO=old" not in env
     assert "BAR=baz" in env
+    # same value rules as a docker build: blank values are skipped and
+    # explicitly quoted values lose their quotes
+    labels = image_config["Labels"]
+    assert "run.crashoverride.blank" not in labels
+    assert labels["run.crashoverride.quoted"] == "q"
+    assert "QUOTED=bar" in env
+    assert not any(e.startswith("BLANK=") for e in env)
     assert result.mark.has(DOCKER_CHALK_ADDED_LABELS={"hello-world": "hi"})
 
 
@@ -539,3 +550,246 @@ def test_required_flags(chalk: Chalk, tmp_data_dir: Path, params, message):
         expecting_report=False,
     )
     assert any(message in e for e in result.errors), result.errors
+
+
+def signed_mark(result: ChalkProgram) -> dict:
+    """the mark inside the DSSE statement chalk reports it signed"""
+    (dsse,) = result.mark["_SIGNATURES"]
+    statement = json.loads(base64.b64decode(dsse["payload"]))
+    return statement["predicate"]["attributes"][0]["evidence"]
+
+
+def registry_put_blob(repository: str, data: bytes) -> dict:
+    """push a blob to the plain-HTTP test registry"""
+    base = f"http://{REGISTRY}"
+    response = requests.post(f"{base}/v2/{repository}/blobs/uploads/")
+    response.raise_for_status()
+    location = response.headers["Location"]
+    if location.startswith("/"):
+        location = base + location
+    digest = sha256(data)
+    separator = "&" if "?" in location else "?"
+    response = requests.put(
+        f"{location}{separator}digest={digest}",
+        data=data,
+        headers={"Content-Type": "application/octet-stream"},
+    )
+    response.raise_for_status()
+    return {"digest": digest, "size": len(data)}
+
+
+def registry_put_manifest(repository: str, reference: str, manifest: dict) -> dict:
+    data = json.dumps(manifest).encode()
+    response = requests.put(
+        f"http://{REGISTRY}/v2/{repository}/manifests/{reference}",
+        data=data,
+        headers={"Content-Type": manifest["mediaType"]},
+    )
+    response.raise_for_status()
+    return {
+        "mediaType": manifest["mediaType"],
+        "digest": sha256(data),
+        "size": len(data),
+    }
+
+
+def plant_attestation(template: str, victim: Layout, repository: str, evidence: dict):
+    """
+    Push an attestation for the image in `victim` (pushed to `repository`)
+    claiming `evidence` as its chalk mark, without a valid signature: what
+    anyone who can push to the repository can do. It is made from the real
+    attestation of `template` (pushed and attested), with the statement
+    retargeted and its mark replaced, so its signature no longer verifies.
+    """
+    template_repo, template_digest = template.split("@")
+    tag_of = lambda digest: digest.replace(":", "-")  # noqa: E731
+    index = json.loads(
+        run(
+            [
+                "crane",
+                "manifest",
+                "--insecure",
+                f"{template_repo}:{tag_of(template_digest)}",
+            ]
+        ).text
+    )
+    attestation = json.loads(
+        run(
+            [
+                "crane",
+                "manifest",
+                "--insecure",
+                f"{template_repo}@{index['manifests'][-1]['digest']}",
+            ]
+        ).text
+    )
+    bundle = json.loads(
+        run(
+            [
+                "crane",
+                "blob",
+                "--insecure",
+                f"{template_repo}@{attestation['layers'][0]['digest']}",
+            ]
+        ).text
+    )
+
+    descriptor = victim.descriptor
+    statement = json.loads(base64.b64decode(bundle["dsseEnvelope"]["payload"]))
+    subject = statement["subject"][0]
+    subject["name"] = repository
+    subject["digest"]["sha256"] = descriptor["digest"].split(":", 1)[1]
+    subject["config.digest"]["sha256"] = victim.manifest()["config"]["digest"].split(
+        ":", 1
+    )[1]
+    statement["predicate"]["attributes"][0]["evidence"] = evidence
+    bundle["dsseEnvelope"]["payload"] = base64.b64encode(
+        json.dumps(statement).encode()
+    ).decode()
+
+    repo = repository.split("/", 1)[1]
+    layer = registry_put_blob(repo, json.dumps(bundle).encode())
+    config = registry_put_blob(
+        repo, base64.b64decode(attestation["config"].get("data", "")) or b"{}"
+    )
+    attestation["layers"][0].update(layer)
+    attestation["config"].update(config)
+    attestation["subject"] = {
+        "mediaType": descriptor["mediaType"],
+        "digest": descriptor["digest"],
+        "size": descriptor["size"],
+    }
+    planted = registry_put_manifest(
+        repo, sha256(json.dumps(attestation).encode()), attestation
+    )
+    planted["artifactType"] = attestation.get("artifactType", "")
+    index["manifests"] = [{**index["manifests"][-1], **planted}]
+    registry_put_manifest(repo, tag_of(descriptor["digest"]), index)
+
+
+def test_attest_signs_layer_mark_not_referrer(
+    chalk_copy: Chalk, tmp_data_dir: Path, random_hex: str, cosign: Cosign
+):
+    """
+    an unverified referrer claiming another mark for this image must not be
+    taken as this image's mark, or as proof that it is already attested
+    """
+    chalk_copy.setup(cosign=cosign)
+    template, other_mark = push_chalked(
+        chalk_copy, tmp_data_dir, f"oci_planted_src_{random_hex}"
+    )
+    attest(chalk_copy, template)
+
+    name = f"oci_planted_{random_hex}"
+    victim, victim_mark = push_chalked(
+        chalk_copy,
+        tmp_data_dir,
+        name,
+        Image(platform=HOST_PLATFORM, layers=[{"other.txt": b"other\n"}]),
+    )
+    assert victim_mark["METADATA_ID"] != other_mark["METADATA_ID"]
+    plant_attestation(
+        template, Layout(tmp_data_dir / f"out-{name}"), f"{REGISTRY}/{name}", other_mark
+    )
+
+    result = attest(chalk_copy, victim)
+    assert result.mark.has(
+        CHALK_ID=victim_mark["CHALK_ID"],
+        METADATA_ID=victim_mark["METADATA_ID"],
+    )
+    assert signed_mark(result)["METADATA_ID"] == victim_mark["METADATA_ID"]
+
+
+def test_attest_rejects_inconsistent_mark(
+    chalk_copy: Chalk, tmp_data_dir: Path, random_hex: str, cosign: Cosign
+):
+    """a mark edited without recomputing METADATA_ID is not signed"""
+    chalk_copy.setup(cosign=cosign)
+    layout = Layout(tmp_data_dir / "in").write(Image(platform=HOST_PLATFORM))
+    insert(chalk_copy, layout.path, tmp_data_dir / "genuine")
+    _, mark = Layout(tmp_data_dir / "genuine").chalk_json()
+    mark["HASH"] = "0" * 64
+    forged = Layout(tmp_data_dir / "forged").write(
+        Image(
+            platform=HOST_PLATFORM,
+            layers=[
+                {"hello.txt": b"hello\n"},
+                {"chalk.json": json.dumps(mark).encode()},
+            ],
+            created_by=["COPY hello.txt /", "COPY chalk.json /chalk.json"],
+        )
+    )
+    reference = crane_push(forged.path, f"{REGISTRY}/oci_inconsistent_{random_hex}")
+    result = attest(chalk_copy, reference, expected_success=False)
+    assert any("not internally consistent" in e for e in result.errors), result.errors
+
+
+def test_attest_requires_matching_key(
+    chalk: Chalk,
+    chalk_copy: Chalk,
+    tmp_data_dir: Path,
+    random_hex: str,
+    cosign: Cosign,
+):
+    """
+    `chalk extract` verifies with the mark's INJECTOR_PUBLIC_KEY, so signing
+    with any other key would produce an attestation nobody can verify
+    """
+    chalk_copy.setup(cosign=cosign)
+
+    # inserted by a chalk without a key: the mark names no key at all
+    unkeyed, mark = push_chalked(chalk, tmp_data_dir, f"oci_unkeyed_{random_hex}")
+    assert "INJECTOR_PUBLIC_KEY" not in mark
+    result = attest(chalk_copy, unkeyed, expected_success=False)
+    assert any("no INJECTOR_PUBLIC_KEY" in e for e in result.errors), result.errors
+
+    # inserted by a chalk with another key
+    shutil.copy(chalk.binary, tmp_data_dir / "chalk-other")
+    other = Chalk(binary=tmp_data_dir / "chalk-other")
+    other.setup(cosign=Cosign())
+    rekeyed, mark = push_chalked(other, tmp_data_dir, f"oci_rekeyed_{random_hex}")
+    assert mark["INJECTOR_PUBLIC_KEY"] != cosign.public
+    result = attest(chalk_copy, rekeyed, expected_success=False)
+    assert any("different public key" in e for e in result.errors), result.errors
+
+
+def test_attest_index_without_descriptor_platforms(
+    chalk_copy: Chalk, tmp_data_dir: Path, random_hex: str, cosign: Cosign
+):
+    """`platform` is optional on index descriptors; the config supplies it"""
+    chalk_copy.setup(cosign=cosign)
+    layout = Layout(tmp_data_dir / "in").write(Image(platform=HOST_PLATFORM))
+    output = tmp_data_dir / "out"
+    insert(chalk_copy, layout.path, output)
+    index = Layout(output).index
+    for descriptor in index["manifests"]:
+        descriptor.pop("platform")
+    (output / "index.json").write_text(json.dumps(index))
+
+    tag = f"{REGISTRY}/oci_noplatform_{random_hex}:latest"
+    assert run(["crane", "push", "--insecure", "--index", str(output), tag])
+    digest = run(["crane", "digest", "--insecure", tag]).text.strip()
+    reference = tag.rsplit(":", 1)[0] + "@" + digest
+
+    result = attest(chalk_copy, reference)
+    assert result.mark.has(DOCKER_PLATFORM=str(HOST_PLATFORM))
+
+
+@pytest.mark.parametrize("command", ["insert", "attest"])
+def test_failure_report_exit_code(
+    chalk: Chalk, tmp_data_dir: Path, random_hex: str, command: str
+):
+    """the report of a failed run records the failing exit code"""
+    if command == "insert":
+        params = ["oci", "insert", "--layout=missing", "--output=out"]
+    else:
+        layout = Layout(tmp_data_dir / "in").write(Image(platform=HOST_PLATFORM))
+        reference = crane_push(layout.path, f"{REGISTRY}/oci_exit_{random_hex}")
+        params = ["oci", "attest", f"--image={reference}"]
+    result = chalk.run(
+        params=params,
+        expected_success=False,
+        expecting_report=False,
+        ignore_errors=True,
+    )
+    assert result.first_report.has(_OP_EXIT_CODE=1)

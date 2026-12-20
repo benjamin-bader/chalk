@@ -88,13 +88,30 @@ the attestation that `chalk docker push` pushes: an in-toto SCAI statement
 carrying the mark, signed with the chalk key as a DSSE envelope in a sigstore
 bundle, and attached as an OCI referrer of the image manifest. If the registry
 has no referrers API, it falls back to the `sha256-<digest>` tag. Running it
-again on an already-attested image verifies the existing signature and does
-nothing else.
+again on an already-attested image finds the existing attestation and does
+not push another. Attest always needs the private key (`CHALK_PASSWORD`),
+even for images that are already attested. After pushing, it reads the
+attestation back from the registry and fails if it cannot be found.
+
+Attest only signs a mark it can vouch for:
+
+- The mark is always read from the image's last layer. Attestations already
+  attached to the image are never used as its source, since anyone who can
+  push to the repository can add one.
+- The mark must be internally consistent: its `METADATA_ID` must match its
+  contents.
+- The mark's `INJECTOR_PUBLIC_KEY` must be the key attest signs with, because
+  `chalk extract` verifies the attestation with that key. `chalk oci insert`
+  records the key of the chalk binary that runs it, so **run insert with a
+  chalk binary that has been set up with the signing key** (`chalk setup`).
+  Insert itself only needs the public key, not `CHALK_PASSWORD`.
 
 Credentials come from `--authfile`, `REGISTRY_AUTH_FILE`,
 `$DOCKER_CONFIG/config.json` and `~/.docker/config.json`, in that order. Only
 static `auths` entries are supported; credential helpers (`credsStore`,
-`credHelpers`) are not. `localhost` registries are also tried over plain HTTP.
+`credHelpers`) are not. Registries are reached over HTTPS; only `localhost`
+registries are also tried over plain HTTP, the same rule chalk's podman
+support uses. Registries with self-signed certificates are not supported.
 
 The command exits non-zero if any selected image has no chalk mark or could
 not be signed.
