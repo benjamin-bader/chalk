@@ -12,8 +12,8 @@ default_key_priority := 4611686018427387904  # 2^62.
 
 # These are the valid command-line commands.
 valid_chalk_cmds     := ["help", "insert", "extract", "delete", "config",
-                         "load", "dump", "docker", "podman", "version", "env", "exec",
-                         "setup", "docgen", "__"]
+                         "load", "dump", "docker", "podman", "oci", "version", "env",
+                         "exec", "setup", "docgen", "__"]
 
 all_cmds_that_insert := ["insert", "build", "push", "load", "setup"]
 
@@ -4057,6 +4057,98 @@ singleton podman {
   }
 }
 
+singleton oci {
+  user_def_ok: false
+  doc: """
+Configuration for `chalk oci insert` and `chalk oci attest`, which chalk
+OCI image layouts (such as those produced by Bazel's rules_oci) without a
+container engine, and sign them once they are published.
+
+Labels, environment variables and the label template come from the
+`docker` section (`docker.custom_labels`, `docker.label_template`,
+`docker.label_prefix`, `docker.additional_env_vars`, `docker.wrap_cmd`),
+so an image chalked here carries the same metadata as one chalked by
+`chalk docker build`.
+"""
+
+  field layout {
+    type:     string
+    default:  ""
+    shortdoc: "Input OCI image layout"
+    doc:      "Directory holding the OCI image layout to chalk (oci-layout, index.json, blobs/)."
+  }
+
+  field output {
+    type:     string
+    default:  ""
+    shortdoc: "Output OCI image layout"
+    doc:      "Directory to write the chalked OCI image layout to. It must not exist or must be empty."
+  }
+
+  field platform {
+    type:     string
+    default:  ""
+    shortdoc: "Image platform to select"
+    doc:      "Platform (os/arch[/variant]) to select when the layout or the published image has more than one image."
+  }
+
+  field mark_output {
+    type:     string
+    default:  ""
+    shortdoc: "Where to write the chalk mark"
+    doc:      "If set, `oci insert` also writes the chalk mark it inserted (the contents of /chalk.json) to this file."
+  }
+
+  field digest_output {
+    type:     string
+    default:  ""
+    shortdoc: "Where to write the new manifest digest"
+    doc:      "If set, `oci insert` writes the digest of the chalked image manifest (sha256:...) to this file."
+  }
+
+  field tags {
+    type:     list[string]
+    default:  []
+    shortdoc: "Tags the image will be published with"
+    doc:      "Image references the chalked image is meant to be pushed as. Recorded as DOCKER_TAGS."
+  }
+
+  field context {
+    type:     list[string]
+    default:  []
+    shortdoc: "Source directories for metadata collection"
+    doc:      "Directories chalk looks in for source metadata such as git information. Defaults to the current directory."
+  }
+
+  field wrap_entrypoint {
+    type:     bool
+    default:  false
+    shortdoc: "Wrap the image ENTRYPOINT with chalk exec"
+    doc:      "When true, `oci insert` adds `oci.chalk_binary` as /chalk and runs the image ENTRYPOINT (or CMD, with `docker.wrap_cmd`) through `chalk exec`."
+  }
+
+  field chalk_binary {
+    type:     string
+    default:  ""
+    shortdoc: "Chalk binary to add when wrapping"
+    doc:      "Linux chalk binary, for the image's platform, to add as /chalk when `oci.wrap_entrypoint` is true."
+  }
+
+  field image {
+    type:     string
+    default:  ""
+    shortdoc: "Published image to attest"
+    doc:      "REGISTRY/REPOSITORY@sha256:DIGEST of the published chalked image (or image index) for `oci attest`."
+  }
+
+  field authfile {
+    type:     string
+    default:  ""
+    shortdoc: "Registry auth file for oci attest"
+    doc:      "Registry auth file (docker config.json format). Checked before REGISTRY_AUTH_FILE, $DOCKER_CONFIG/config.json and ~/.docker/config.json. Only static `auths` entries are used."
+  }
+}
+
 singleton exec {
   user_def_ok:   false
   doc: """
@@ -5111,6 +5203,7 @@ root {
   allow extract
   allow docker
   allow podman
+  allow oci
   allow buildkit
   allow exec
   allow load

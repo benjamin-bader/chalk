@@ -1147,3 +1147,22 @@ plugin podman {
 Codec for Podman images produced by a wrapped `podman build`.
 """
 }
+
+plugin oci {
+    ~enabled: true
+    codec:    true
+    priority: 3
+    enabled:  true
+    pre_chalk_keys: ["DOCKER_PLATFORM", "DOCKER_PLATFORMS", "DOCKER_TAGS",
+                     "DOCKER_CHALK_ADDED_LABELS",
+                     "DOCKER_CHALK_ADDED_TO_DOCKERFILE"]
+    post_chalk_keys: ["_CURRENT_HASH", "_OP_ARTIFACT_TYPE",
+                      "_IMAGE_CONFIG_DIGEST", "_IMAGE_OS", "_IMAGE_ARCHITECTURE",
+                      "_IMAGE_VARIANT", "_IMAGE_USER", "_IMAGE_WORKINGDIR",
+                      "_IMAGE_ENTRYPOINT", "_IMAGE_CMD", "_IMAGE_ENV",
+                      "_IMAGE_LABELS"]
+    doc: """
+Codec for OCI image layouts chalked by `chalk oci insert` and published
+images signed by `chalk oci attest`. It never scans the file system.
+"""
+}

@@ -74,7 +74,7 @@ proc isValidEnvVarName*(s: string): bool =
   return true
 
 var labelPrefix: string
-proc formatLabelKey(s: string): string =
+proc formatLabelKey*(s: string): string =
   once:
     labelPrefix = attrGet[string]("docker.label_prefix")
 

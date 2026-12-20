@@ -92,6 +92,8 @@ proc loadAttestation*(forceLoad = false, withPrivateKey = false) =
     #      but we need it for docker build
     "docker",
     "podman",
+    # oci insert never signs; oci attest loads the key itself
+    "oci",
   ]:
     return
 

@@ -4,6 +4,15 @@
 
 ### New Features
 
+- `chalk oci insert` chalks an OCI image layout, such as the output of
+  rules_oci's `oci_image`, without docker or podman. It adds the chalk mark as
+  `/chalk.json` in a new top layer, the configured labels and environment
+  variables, and optionally a `chalk exec` ENTRYPOINT wrapper, then writes a new
+  layout. It is offline, and with a mark template without timestamps (for
+  example `--mark-template=reproducable`) its output is reproducible. `chalk oci
+  attest` signs a published chalked image (or every platform of an image index)
+  the same way `chalk docker push` does, reading registry credentials from auth
+  files only. See `docs/oci.md`.
 - Configurable Redbox Contract 2 lifecycle reports for builds, exec, and
   heartbeats, with a domain override and default-off activation. An independently
   enabled, best-effort UDP beacon covers exec startup, periodic runtime

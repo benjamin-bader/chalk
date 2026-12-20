@@ -76,6 +76,8 @@ when isMainModule:
   of "version":            runCmdVersion()
   of "docker":             runCmdDocker(getArgs())
   of "podman":             runCmdPodman(getArgs())
+  of "oci.insert":         runCmdOciInsert()
+  of "oci.attest":         runCmdOciAttest()
   of "exec":               runCmdExec(getArgs())
   of "setup":              runCmdSetup()
   of "docgen":             runChalkDocGen() # in cmd_help

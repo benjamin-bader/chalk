@@ -57,6 +57,7 @@ loadPlugins([
   "codecMacho",
   "codecMacOs",
   "codecModelSidecar",
+  "codecOci",
   "codecPythonPyc",
   "codecSafetensors",
   "codecSource",

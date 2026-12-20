@@ -736,6 +736,115 @@ All arguments appearing after the word 'podman' are passed to podman.  No flags 
 """
   }
 
+  command oci {
+    shortdoc: "Chalk and attest OCI image layouts without a container engine"
+    doc: """
+Chalk container images that are built without docker or podman, such as
+with Bazel's rules_oci, crane or ko.
+<p>
+`chalk oci insert` reads an OCI image layout, adds the chalk mark as
+/chalk.json in a new top layer along with chalk's labels and environment
+variables, and writes a new layout. It is offline and reproducible.
+<p>
+`chalk oci attest` signs a chalked image after it has been pushed, the same
+way `chalk docker push` does.
+"""
+
+    command insert {
+      args: (0, 0)
+      shortdoc: "Add a chalk mark to an OCI image layout"
+      doc: """
+Read the OCI image layout at --layout, add the chalk mark and chalk labels
+and environment variables, and write the result as a new OCI image layout at
+--output.
+<p>
+This never contacts a registry or a container engine and never signs.
+CHALK_ID is derived from the input image's manifest digest, so the same
+input with the same metadata always produces the same output. For
+reproducible output, use a mark template without timestamps or nonces,
+such as `--mark-template=reproducable`.
+
+Required flags: --layout, --output.
+"""
+      flag_arg layout {
+        field_to_set: "oci.layout"
+        doc: "Input OCI image layout directory"
+      }
+      flag_arg output {
+        field_to_set: "oci.output"
+        doc: "Output OCI image layout directory (must not exist or be empty)"
+      }
+      flag_arg platform {
+        field_to_set: "oci.platform"
+        doc: "Image to select when the layout has more than one (os/arch[/variant])"
+      }
+      flag_arg mark_output {
+        field_to_set: "oci.mark_output"
+        doc: "Also write the inserted chalk mark to this file"
+      }
+      flag_arg digest_output {
+        field_to_set: "oci.digest_output"
+        doc: "Write the chalked manifest digest to this file"
+      }
+      flag_multi_arg tag {
+        field_to_set: "oci.tags"
+        doc: "Image reference the image will be pushed as; may be repeated"
+      }
+      flag_multi_arg context {
+        field_to_set: "oci.context"
+        doc: "Source directory to collect metadata such as git info from; may be repeated"
+      }
+      flag_yn wrap_entrypoint {
+        field_to_set: "oci.wrap_entrypoint"
+        doc: "Add --chalk-binary as /chalk and run the ENTRYPOINT through chalk exec"
+      }
+      flag_arg chalk_binary {
+        field_to_set: "oci.chalk_binary"
+        doc: "Linux chalk binary for the image platform, used with --wrap-entrypoint"
+      }
+      flag_arg mark_template {
+        field_to_set: "outconf.build.mark_template"
+        doc: "Chalk mark template to use for this run"
+      }
+      flag_arg report_template {
+        field_to_set: "outconf.build.report_template"
+        doc: "Reporting template to use for this run"
+      }
+    }
+
+    command attest {
+      args: (0, 0)
+      shortdoc: "Sign a published chalked image"
+      doc: """
+Read the chalk mark from a published image and push a signed in-toto
+attestation for it, as `chalk docker push` does. Requires a signing key
+(see `chalk setup`) and usually CHALK_PASSWORD.
+<p>
+For an image index, every platform image is attested unless --platform is
+given. Credentials are read from --authfile, REGISTRY_AUTH_FILE,
+$DOCKER_CONFIG/config.json and ~/.docker/config.json.
+
+Required flags: --image.
+"""
+      flag_arg image {
+        field_to_set: "oci.image"
+        doc: "Published image as REGISTRY/REPOSITORY@sha256:DIGEST"
+      }
+      flag_arg platform {
+        field_to_set: "oci.platform"
+        doc: "Only attest this platform of an image index (os/arch[/variant])"
+      }
+      flag_arg authfile {
+        field_to_set: "oci.authfile"
+        doc: "Registry auth file (docker config.json format)"
+      }
+      flag_arg report_template {
+        field_to_set: "outconf.push.report_template"
+        doc: "Reporting template to use for this run"
+      }
+    }
+  }
+
   command setup {
     arg_sub_mutex: false # should be the default?
     shortdoc: "Set up automatic code signing"
