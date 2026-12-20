@@ -17,7 +17,7 @@ import pytest
 import requests
 
 from .chalk.runner import Chalk, ChalkProgram
-from .conf import REGISTRY
+from .conf import CONFIGS, REGISTRY
 from .utils.cosign import Cosign
 from .utils.dict import ANY
 from .utils.log import get_logger
@@ -526,6 +526,31 @@ def test_attest_unchalked(
     layout = Layout(tmp_data_dir / "in").write(Image(platform=HOST_PLATFORM))
     reference = crane_push(layout.path, f"{REGISTRY}/oci_unchalked_{random_hex}")
     attest(chalk_copy, reference, expected_success=False)
+
+
+def test_attest_get_key_provider(
+    chalk_copy: Chalk, tmp_data_dir: Path, random_hex: str, server_http: str
+):
+    """
+    attest gets the key password from the configured key provider, as docker
+    does: with the `get` provider (CrashOverride's setup action with
+    `connect`), there is no CHALK_PASSWORD, and a wrong one is ignored
+    """
+    env = {"CHALK_GET_URL": f"{server_http}/cosign"}
+    chalk_copy.load(CONFIGS / "attestation" / "get.c4m", replace=False)
+    setup = chalk_copy.setup(env=env)
+    reference, mark = push_chalked(chalk_copy, tmp_data_dir, f"oci_get_{random_hex}")
+    assert mark["INJECTOR_PUBLIC_KEY"] == setup["$CHALK_PUBLIC_KEY"]
+
+    result = attest(chalk_copy, reference, env={**env, "CHALK_PASSWORD": "wrong"})
+    assert result.mark.has(
+        CHALK_ID=mark["CHALK_ID"],
+        INJECTOR_PUBLIC_KEY=setup["$CHALK_PUBLIC_KEY"],
+        _SIGNATURES=ANY,
+    )
+
+    extract = chalk_copy.extract(reference, env=env)
+    assert extract.mark.has(_VALIDATED_METADATA=True, _VALIDATED_SIGNATURE=True)
 
 
 def test_attest_without_key(chalk: Chalk, tmp_data_dir: Path, random_hex: str):

@@ -9,7 +9,7 @@ instead, so it needs no Dockerfile and no container engine.
 | Step | Command | Network | Key |
 | --- | --- | --- | --- |
 | Add the mark | `chalk oci insert` | none | none |
-| Sign after push | `chalk oci attest` | registry | `chalk setup` key + `CHALK_PASSWORD` |
+| Sign after push | `chalk oci attest` | registry | `chalk setup` key + its password |
 
 ## `chalk oci insert`
 
@@ -77,7 +77,7 @@ multi-platform docker builds.
 ## `chalk oci attest`
 
 ```sh
-CHALK_PASSWORD=... chalk oci attest \
+chalk oci attest \
   --image registry.example.com/app@sha256:<digest>  # image or image index
   [--platform linux/amd64]                          # default: every platform
   [--authfile path/to/config.json]
@@ -89,9 +89,16 @@ carrying the mark, signed with the chalk key as a DSSE envelope in a sigstore
 bundle, and attached as an OCI referrer of the image manifest. If the registry
 has no referrers API, it falls back to the `sha256-<digest>` tag. Running it
 again on an already-attested image finds the existing attestation and does
-not push another. Attest always needs the private key (`CHALK_PASSWORD`),
-even for images that are already attested. After pushing, it reads the
-attestation back from the registry and fails if it cannot be found.
+not push another. After pushing, it reads the attestation back from the
+registry and fails if it cannot be found.
+
+Attest always needs the private key, even for images that are already
+attested. It signs with the key that `chalk setup` embedded in the chalk
+binary, and gets the key's password the same way `chalk docker push` does,
+from the configured `attestation.key_provider`: `CHALK_PASSWORD` for the
+default `embed` provider, or the key service for the `get` provider (for
+example, when chalk is set up by CrashOverride's GitHub action with
+`connect: true`). Run attest with that same chalk binary.
 
 Attest only signs a mark it can vouch for:
 
@@ -104,7 +111,7 @@ Attest only signs a mark it can vouch for:
   `chalk extract` verifies the attestation with that key. `chalk oci insert`
   records the key of the chalk binary that runs it, so **run insert with a
   chalk binary that has been set up with the signing key** (`chalk setup`).
-  Insert itself only needs the public key, not `CHALK_PASSWORD`.
+  Insert itself only needs the public key, not the password.
 
 Credentials come from `--authfile`, `REGISTRY_AUTH_FILE`,
 `$DOCKER_CONFIG/config.json` and `~/.docker/config.json`, in that order. Only

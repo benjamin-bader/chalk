@@ -148,7 +148,7 @@ proc checkSignable(chalk: ChalkObj, label: string): bool =
     return false
   let publicKey = signingPublicKey()
   if publicKey == "":
-    error("oci: " & label & ": no attestation key; run `chalk setup` and set CHALK_PASSWORD")
+    error("oci: " & label & ": this chalk binary has no attestation key; run `chalk setup`")
     return false
   if "INJECTOR_PUBLIC_KEY" notin chalk.extract:
     error("oci: " & label & ": the chalk mark has no INJECTOR_PUBLIC_KEY, so its " &
@@ -222,7 +222,8 @@ proc attestPlatform(reference: DockerImage, platform: DockerPlatform): ChalkObj 
     chalk.collectRunTimeArtifactInfo()
     if not chalk.signed:
       error("oci: " & label & " was not signed. " &
-            "Is a signing key set up (chalk setup) and CHALK_PASSWORD set?")
+            "Is a signing key set up (chalk setup), and can its password be " &
+            "retrieved (CHALK_PASSWORD, or the configured attestation.key_provider)?")
       return nil
     info("oci: attested " & label)
     return chalk

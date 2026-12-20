@@ -818,7 +818,8 @@ Required flags: --layout, --output.
       doc: """
 Read the chalk mark from a published image and push a signed in-toto
 attestation for it, as `chalk docker push` does. Requires a signing key
-(see `chalk setup`) and usually CHALK_PASSWORD.
+(see `chalk setup`) and its password, from CHALK_PASSWORD or the configured
+attestation key provider.
 <p>
 For an image index, every platform image is attested unless --platform is
 given. Credentials are read from --authfile, REGISTRY_AUTH_FILE,
